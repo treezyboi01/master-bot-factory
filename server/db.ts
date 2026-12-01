@@ -1,7 +1,7 @@
-import { eq } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
-import { InsertUser, users } from "../drizzle/schema";
+import { InsertUser, purchaseRequests, tokenPackages, tokenTransactions, users } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 // The managed database closes a connection after about 340 seconds without
@@ -79,7 +79,7 @@ export async function upsertUser(user: InsertUser): Promise<void> {
     };
     const updateSet: Record<string, unknown> = {};
 
-    const textFields = ["name", "email", "loginMethod"] as const;
+    const textFields = ["name", "email", "loginMethod", "phone"] as const;
     type TextField = (typeof textFields)[number];
 
     const assignNullable = (field: TextField) => {
@@ -102,6 +102,16 @@ export async function upsertUser(user: InsertUser): Promise<void> {
     } else if (user.openId === ENV.ownerOpenId) {
       values.role = 'admin';
       updateSet.role = 'admin';
+      values.plan = 'premium';
+      updateSet.plan = 'premium';
+      if (ENV.ownerPhone) {
+        values.phone = ENV.ownerPhone;
+        updateSet.phone = ENV.ownerPhone;
+      }
+      if (!user.name && ENV.ownerName) {
+        values.name = ENV.ownerName;
+        updateSet.name = ENV.ownerName;
+      }
     }
 
     if (!values.lastSignedIn) {
@@ -133,4 +143,38 @@ export async function getUserByOpenId(openId: string) {
   return result.length > 0 ? result[0] : undefined;
 }
 
-// TODO: add feature queries here as your schema grows.
+export async function getAccountSummary(userId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  const result = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+  return result[0] ?? null;
+}
+
+export async function listActiveTokenPackages() {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return db.select().from(tokenPackages).where(eq(tokenPackages.active, true));
+}
+
+export async function createPurchaseRequest(userId: number, packageId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.insert(purchaseRequests).values({ userId, packageId, status: "pending" });
+  return { success: true } as const;
+}
+
+export async function grantTokens(userId: number, amount: number, note: string) {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  await db.transaction(async tx => {
+    await tx.update(users).set({ tokenBalance: sql`${users.tokenBalance} + ${amount}` }).where(eq(users.id, userId));
+    await tx.insert(tokenTransactions).values({ userId, type: "grant", amount, note });
+  });
+  return getAccountSummary(userId);
+}
+
+export async function listPurchaseRequests() {
+  const db = await getDb();
+  if (!db) throw new Error("Database is not available");
+  return db.select().from(purchaseRequests).orderBy(desc(purchaseRequests.createdAt));
+}

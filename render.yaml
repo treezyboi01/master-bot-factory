@@ -25,3 +25,7 @@ services:
         sync: false
       - key: OWNER_OPEN_ID
         sync: false
+      - key: OWNER_NAME
+        sync: false
+      - key: OWNER_PHONE
+        sync: false

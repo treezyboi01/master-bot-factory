@@ -1,4 +1,7 @@
 import JSZip from "jszip";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { startLogin } from "@/const";
+import { trpc } from "@/lib/trpc";
 import {
   Activity,
   AlertTriangle,
@@ -223,6 +226,11 @@ function AppLogo() {
 }
 
 export default function Home() {
+  const { user } = useAuth();
+  const accountQuery = trpc.account.me.useQuery(undefined, { enabled: Boolean(user) });
+  const packagesQuery = trpc.billing.packages.useQuery(undefined, { enabled: Boolean(user) });
+  const purchaseMutation = trpc.billing.requestPurchase.useMutation();
+  const grantMutation = trpc.owner.grantTokens.useMutation({ onSuccess: () => accountQuery.refetch() });
   const [bots, setBots] = useState<Bot[]>(loadBots);
   const [selectedBotId, setSelectedBotId] = useState("orbit-ops");
   const [activeNav, setActiveNav] = useState("Overview");
@@ -235,6 +243,9 @@ export default function Home() {
   const [wizardStep, setWizardStep] = useState(1);
   const [wizard, setWizard] = useState({ name: "", platform: "Discord" as BotPlatform, language: "Node.js" as BotLanguage, theme: "Neon night", owner: "Avery Chen", auth: "Bot token", features: ["AI replies", "Welcome flow"] });
   const [builderPrompt, setBuilderPrompt] = useState("");
+  const [grantOpenId, setGrantOpenId] = useState("");
+  const [grantAmount, setGrantAmount] = useState("100");
+  const [grantNote, setGrantNote] = useState("Owner bonus");
 
   const selectedBot = bots.find((bot) => bot.id === selectedBotId) ?? bots[0];
   const filteredBots = useMemo(() => bots.filter((bot) => `${bot.name} ${bot.platform}`.toLowerCase().includes(search.toLowerCase())), [bots, search]);
@@ -346,7 +357,7 @@ export default function Home() {
         <header className="topbar">
           <button className="mobile-menu" onClick={() => setShowMobileNav(true)} aria-label="Open navigation"><Menu size={20} /></button>
           <div className="breadcrumbs"><span>Workspace</span><span>/</span><strong>{activeNav}</strong></div>
-          <div className="topbar-actions"><span className="status-online"><span /> Platform operational</span><button className="icon-button"><BellIcon /></button><div className="top-avatar">AC</div></div>
+          <div className="topbar-actions"><span className="status-online"><span /> Platform operational</span><button className="icon-button"><BellIcon /></button>{user ? <div className="top-avatar">{(user.name || "U").slice(0, 2).toUpperCase()}</div> : <Button className="button-ghost" onClick={() => startLogin()}>Sign in</Button>}</div>
         </header>
 
         {banner ? <div className={`toast-banner toast-${banner.tone}`}><span className="toast-symbol">{banner.tone === "success" ? <Check size={14} /> : banner.tone === "warning" ? <AlertTriangle size={14} /> : <Activity size={14} />}</span>{banner.text}<button onClick={() => setBanner(null)}><X size={14} /></button></div> : null}
@@ -363,6 +374,15 @@ export default function Home() {
             <div className="metric"><div className="metric-icon red"><Server size={16} /></div><div><span>Live deployments</span><strong>0</strong></div><small className="metric-muted">Adapter not connected</small></div>
             <div className="metric"><div className="metric-icon orange"><Gauge size={16} /></div><div><span>Cloud capacity</span><strong>—</strong></div><small className="metric-muted">Awaiting provider</small></div>
           </section>
+
+          <section className="account-strip">
+            <div className="account-identity"><div className="account-avatar">{(accountQuery.data?.name || user?.name || "U").slice(0, 2).toUpperCase()}</div><div><span className="panel-kicker">ACCOUNT</span><strong>{accountQuery.data?.name || user?.name || "Sign in to activate your account"}</strong><small>{accountQuery.data?.role === "admin" ? "Owner / admin console" : accountQuery.data?.plan === "premium" ? "Premium builder account" : "Free builder account"}</small></div></div>
+            {accountQuery.data ? <div className="account-stats"><div><span>PLAN</span><strong>{accountQuery.data.plan.toUpperCase()}</strong></div><div><span>TOKENS</span><strong>{accountQuery.data.tokenBalance}</strong></div>{accountQuery.data.role === "admin" && accountQuery.data.phone ? <div><span>OWNER CONTACT</span><strong>{accountQuery.data.phone}</strong></div> : null}</div> : <p className="account-note">Sign in with Manus OAuth to create your account. The owner account is promoted securely by its configured identity.</p>}
+          </section>
+
+          {accountQuery.data && packagesQuery.data?.length ? <section className="token-panel panel"><div className="panel-heading"><div><span className="panel-kicker">TOKEN MARKET</span><h3>Get more build tokens</h3></div><span className="adapter-badge"><span /> Owner-managed</span></div><p className="token-copy">Free users start with tokens. Purchase requests are recorded for owner approval; no payment is claimed until a real checkout provider is connected.</p><div className="package-grid">{packagesQuery.data.map((pack) => <button key={pack.id} className="package-card" onClick={() => purchaseMutation.mutate({ packageId: pack.id })}><strong>{pack.name}</strong><span>{pack.tokenAmount.toLocaleString()} tokens</span><small>{(pack.priceCents / 100).toFixed(2)} {pack.currency} · request purchase</small></button>)}</div></section> : null}
+
+          {accountQuery.data?.role === "admin" ? <section className="owner-panel panel"><div className="panel-heading"><div><span className="panel-kicker">OWNER CONSOLE</span><h3>Grant tokens to a free user</h3></div><ShieldCheck size={17} className="heading-icon" /></div><div className="owner-form"><input value={grantOpenId} onChange={(event) => setGrantOpenId(event.target.value)} placeholder="User openId" /><input value={grantAmount} onChange={(event) => setGrantAmount(event.target.value)} inputMode="numeric" placeholder="Tokens" /><input value={grantNote} onChange={(event) => setGrantNote(event.target.value)} placeholder="Reason" /><Button className="button-primary" disabled={grantMutation.isPending || !grantOpenId} onClick={() => grantMutation.mutate({ openId: grantOpenId, amount: Number(grantAmount), note: grantNote })}>Grant tokens</Button></div><small className="owner-note">Owner: {accountQuery.data.name || "Fallen Saint"}. Admin actions are server-authorized and logged.</small></section> : null}
 
           <section className="signal-banner"><div className="signal-pulse"><span /></div><div><strong>Deployment monitoring is ready when you are.</strong><p>Generated projects are real. Cloud lifecycle controls stay locked until a hosting adapter reports a real environment.</p></div><button onClick={() => setShowDetails(true)}>View deployment policy <ArrowUpRight size={14} /></button></section>
 
